@@ -497,6 +497,32 @@ function validateMarketProduct(ingredient,product) {
   }
   return {score:Math.min(100,score),status:score>=90?"accepted":"review",reason:score>=90?"Ürün adı ve reyon eşleşti":"Ürün adı eşleşti, reyon teyidi gerekli",group};
 }
+const MARKET_PRODUCE_COMPOUND_REJECT = new Set([
+  "cekirdegi","cekirdek","tohumu","tohum","yagi","yagli","unu","un","cayi","cay","suyu","sulu",
+  "kurusu","kurutulmus","tursusu","tursu","konservesi","konserve","sosu","salcasi","salca",
+  "pure","puresi","cipsi","detoks","aromali","ekstrakti","kuresi"
+]);
+function marketProductWeightGrams(product) {
+  const raw=[product.refinedVolumeOrWeight,product.refinedQuantityUnit,product.title,product.name]
+    .filter(Boolean).join(" ").toLocaleLowerCase("tr-TR").replace(/,/g,".");
+  const matches=[...raw.matchAll(/(?:^|[^0-9])([0-9]+(?:\.[0-9]+)?)\s*(kg|kilogram|kilograms|g|gr|gram|grams)\b/gi)];
+  if(!matches.length)return null;
+  const grams=matches.map(match=>Number(match[1])*(/^kg|^kilogram/i.test(match[2])?1000:1)).filter(Number.isFinite);
+  return grams.length?Math.max(...grams):null;
+}
+function validateMarketProduceProduct(ingredient,product) {
+  const match=validateMarketProduct(ingredient,product);
+  if(match.group!=="produce")return match;
+  const title=normalizeMarketText(product.title||"");
+  const tokens=title.split(" ").filter(Boolean);
+  const wanted=normalizeMarketText(ingredient).split(" ").filter(Boolean);
+  const hasCompound=tokens.some((token,index)=>wanted.includes(tokens[index-1])&&MARKET_PRODUCE_COMPOUND_REJECT.has(token));
+  if(hasCompound)return {...match,score:0,status:"rejected",reason:"Taze manav ürünü değil"};
+  const grams=marketProductWeightGrams(product);
+  if(grams===null)return {...match,score:0,status:"rejected",reason:"Açık ağırlık bilgisi yok"};
+  if(grams<1000)return {...match,score:0,status:"rejected",reason:"Ürün miktarı 1 kg altında"};
+  return {...match,score:Math.min(100,match.score+5),reason:"Taze ürün adı doğrulandı ve miktarı en az 1 kg"};
+}
 function marketProductOffers(product) {
   const offers=Array.isArray(product?.productDepotInfoList)?product.productDepotInfoList:[];
   return offers.map(offer=>({market:normalizeMarketName(offer.marketAdi),price:Number(offer.price),unitPrice:offer.unitPrice??offer.unitPriceValue??null,branch:offer.depotName||null,productId:String(product.id),productName:product.title,brand:product.brand||null,size:product.refinedVolumeOrWeight||product.refinedQuantityUnit||null,updatedAt:offer.indexTime||null}))
@@ -519,7 +545,7 @@ async function searchMarketProduct(ingredient) {
     if(!seen.has(id)){seen.add(id);sourceProducts.push(product);}
   }
   if(!sourceProducts.length){const failure=settled.find(x=>x.status==="rejected");if(failure)throw failure.reason;}
-  const validated=sourceProducts.map(product=>{const match=validateMarketProduct(keyword,product);return {id:String(product.id),title:product.title||keyword,brand:product.brand||null,size:product.refinedVolumeOrWeight||product.refinedQuantityUnit||null,match,offers:marketProductOffers(product)};}).filter(product=>product.offers.length);
+  const validated=sourceProducts.map(product=>{const match=group==="produce"?validateMarketProduceProduct(keyword,product):validateMarketProduct(keyword,product);return {id:String(product.id),title:product.title||keyword,brand:product.brand||null,size:product.refinedVolumeOrWeight||product.refinedQuantityUnit||null,match,offers:marketProductOffers(product)};}).filter(product=>product.offers.length);
   const result={keyword,group,products:validated.filter(p=>p.match.status==="accepted"),candidates:validated.filter(p=>p.match.status==="review"),rejectedCount:validated.filter(p=>p.match.status==="rejected").length,numberOfFound:sourceProducts.length,retrievedAt:new Date().toISOString(),searchQueries:queries,warnings:settled.filter(x=>x.status==="rejected").map(x=>x.reason?.message||"Arama başarısız")};
   marketPriceCache.set(key,{at:Date.now(),data:result});return result;
 }
