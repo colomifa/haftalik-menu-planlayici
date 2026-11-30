@@ -561,8 +561,7 @@ function validateMarketProduceProduct(ingredient,product) {
   }
   const grams=marketProductWeightGrams(product);
   if(grams===null)return {...match,score:0,status:"rejected",reason:"Açık ağırlık bilgisi yok"};
-  if(grams<1000)return {...match,score:0,status:"rejected",reason:"Ürün miktarı 1 kg altında"};
-  return {...match,score:Math.min(100,match.score+5),reason:"Taze ürün adı doğrulandı ve miktarı en az 1 kg"};
+  return {...match,score:Math.min(100,match.score+5),reason:"Taze ürün adı ve paket gramajı doğrulandı; fiyat kg karşılığına çevrilecek"};
 }
 function marketProductOffers(product) {
   const offers=Array.isArray(product?.productDepotInfoList)?product.productDepotInfoList:[];
