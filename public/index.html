@@ -453,7 +453,7 @@ async function compareMarketBasket(){
    foundCount++;
    byMarket.forEach((offer,market)=>{
     if(!baskets.has(market))baskets.set(market,{market,total:0,items:[]});
-    const basket=baskets.get(market);basket.total+=offer.price;
+    const basket=baskets.get(market);basket.total+=Number(offer.unitPrice||offer.price);
     basket.items.push({keyword:result.keyword,...offer});
    });
   });
@@ -470,7 +470,7 @@ async function compareMarketBasket(){
    }).join('')+
    (missing.length?'<div style="padding:10px;border-radius:9px;background:var(--surface);font-size:10px;margin-top:10px"><b>Doğrulanmış ürün bulunamayanlar:</b> '+missing.map(esc).join(', ')+'</div>':'')+
    (pending.length?'<details style="padding:10px;border-radius:9px;background:var(--surface);font-size:10px;margin-top:10px"><summary style="cursor:pointer"><b>Kontrol bekleyen olası eşleşmeler ('+pending.length+')</b></summary><p style="color:var(--muted)">Bu ürünler sepet toplamına dahil edilmedi; isimleri otomatik doğrulamayı geçemedi.</p>'+pending.map(x=>'<div style="padding:6px 0;border-top:1px solid var(--line)"><b>'+esc(x.ingredient)+'</b> → '+esc(x.product.title)+' <small style="color:var(--muted)">('+Number(x.product.match?.score||0)+'/100)</small></div>').join('')+'</details>':'')+
-   '<p style="font-size:9px;color:var(--muted);margin-top:10px">Kaynak: TÜBİTAK Market Fiyatı · '+new Date(data.retrievedAt).toLocaleString('tr-TR')+'<br>Yalnızca ürün adı doğrulamasını geçen eşleşmeler toplama dahil edilir. Toplamlar paket fiyatıdır; alışveriş miktarına göre paket adedi henüz hesaplanmaz.</p>';
+   '<p style="font-size:9px;color:var(--muted);margin-top:10px">Kaynak: TÜBİTAK Market Fiyatı · '+new Date(data.retrievedAt).toLocaleString('tr-TR')+'<br>Gramajı bilinen ürünlerde fiyatlar kg karşılığına çevrilir; maydanoz, kıvırcık gibi adet/demet ürünleri ayrı birimle gösterilir. Market toplamı birim fiyatların toplamıdır; gerçek alışveriş sepeti tutarı değildir.</p>';
  }catch(error){root.innerHTML='<div class="modal-placeholder"><b>⚠️</b>'+esc(error.message)+'<br>Kaynağın erişimi doğrulanmadan tahmini fiyat göstermiyoruz.</div>';}
  finally{button.disabled=false;button.textContent='↔ Sepet toplamlarını tekrar karşılaştır';}
 }
