@@ -458,14 +458,15 @@ const normalizeMarketText = value => String(value || "").toLocaleLowerCase("tr-T
   .replace(/[ğ]/g,"g").replace(/[ü]/g,"u").replace(/[ş]/g,"s").replace(/[ı]/g,"i").replace(/[ö]/g,"o").replace(/[ç]/g,"c")
   .normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
 const MARKET_INGREDIENT_GROUPS = {
-  produce:new Set(["domates","patates","sogan","sarimsak","salatalik","biber","patlican","kabak","havuc","limon","elma","muz","maydanoz","dereotu","marul","ispanak","mantar","brokoli","karnabahar","lahana","pirasa","fasulye","roka","portakal","mandalina","cilek","uzum","armut"]),
+  produce:new Set(["domates","patates","sogan","sarimsak","salatalik","biber","patlican","kabak","havuc","limon","elma","muz","maydanoz","dereotu","marul","kivircik","tere","ispanak","mantar","brokoli","karnabahar","lahana","pirasa","fasulye","roka","portakal","mandalina","cilek","uzum","armut"]),
   dairy:new Set(["yogurt","sut","kefir","ayran","peynir","kasar","tereyagi","krema"]),
   poultry:new Set(["tavuk","hindi"]), meat:new Set(["et","dana","kuzu","kiyma","antrikot"]),
   seafood:new Set(["balik","somon","ton","karides"]), grains:new Set(["pirinc","bulgur","makarna","un","yulaf","mercimek","nohut","fasulye"]),
   pantry:new Set(["zeytinyagi","aycicek","sirke","salca","tuz","seker","bal","kahve","cay"])
 };
-const MARKET_REJECT_TERMS = new Set(["kraker","cips","biskuvi","gofret","kek","kurabiye","sandvic","pizza","corba","sos","aromali","meyveli","cilekli","muzlu","vanilyali","cikolatali","icecek","gazoz","tablet","konserve","dondurulmus"]);
+const MARKET_REJECT_TERMS = new Set(["kraker","cips","biskuvi","gofret","kek","kurabiye","sandvic","pizza","corba","sos","aromali","meyveli","cilekli","muzlu","vanilyali","cikolatali","icecek","gazoz","tablet","konserve","dondurulmus","tatli","dessert","pasta","protein bar"]);
 const MARKET_PRODUCE_REJECT_TERMS = new Set(["detoks","suyu","meyvesuyu","smoothie","icecek","sos","salca","pure","puresi","tursu","kurusu","kurutulmus","cips","kraker","tozu","kuresi","aromali","ekstrakti","konsantresi","recel","marmelat"]);
+const MARKET_COUNT_PRODUCE = new Set(["maydanoz","dereotu","roka","marul","kivircik","nane","tere","taze sogan"]);
 const MARKET_SYNONYMS = {
   domates:["domates","salkim domates","kokteyl domates"], yogurt:["yogurt","suzme yogurt"],
   tavuk:["tavuk","tavuk gogsu","tavuk fileto"], "tavuk gogsu":["tavuk gogsu","tavuk fileto"],
@@ -519,11 +520,13 @@ function validateMarketProduct(ingredient,product) {
     const stemLike=wantedTokens.some(token=>tokens.some(t=>t.startsWith(token)&&t!==token));
     return {score:stemLike?45:0,status:"rejected",reason:rejected?"İşlenmiş ürün veya yanlış reyon":"Malzeme adı tam eşleşmiyor",group};
   }
-  if(group!=="general" && !metadata) {
-    return {score:0,status:"rejected",reason:"Ürünün reyon/kategori bilgisi kaynakta yok",group};
-  }
-  if(group!=="general" && !marketCategoryMatches(group,metadata)) {
+  // Kaynak kategori verisi yoksa yalnızca ürün adını çok sıkı doğrula.
+  // Kategori varsa uyuşmazlıkları reddet; tavuk göğsü gibi doğru adları metadata eksik diye eleme.
+  if(group!=="general" && metadata && !marketCategoryMatches(group,metadata)) {
     return {score:0,status:"rejected",reason:"Ürün adı eşleşse de reyonu malzeme grubuyla uyuşmuyor",group};
+  }
+  if(group==="poultry" && !/(tavuk gogsu|tavuk fileto|tavuk bonfile)/.test(title)) {
+    return {score:0,status:"rejected",reason:"Tavuk göğsü/fileto adı doğrulanamadı",group};
   }
   const score=group==="general"?90:100;
   return {score,status:"accepted",reason:group==="general"?"Ürün adı eşleşti":"Ürün adı ve reyon/kategori eşleşti",group};
@@ -549,6 +552,13 @@ function validateMarketProduceProduct(ingredient,product) {
   const wanted=normalizeMarketText(ingredient).split(" ").filter(Boolean);
   const hasCompound=tokens.some((token,index)=>wanted.includes(tokens[index-1])&&MARKET_PRODUCE_COMPOUND_REJECT.has(token));
   if(hasCompound)return {...match,score:0,status:"rejected",reason:"Taze manav ürünü değil"};
+  const ingredientKey=normalizeMarketText(ingredient);
+  if(MARKET_COUNT_PRODUCE.has(ingredientKey)) {
+    if(!/(demet|adet|bag|bunch|piece|pcs)/i.test(String(product.refinedVolumeOrWeight||product.refinedQuantityUnit||product.title||""))) {
+      return {...match,score:0,status:"rejected",reason:"Adet/demet ürünü olduğu doğrulanamadı"};
+    }
+    return {...match,score:Math.min(100,match.score+5),reason:"Taze ürün adet/demet olarak doğrulandı"};
+  }
   const grams=marketProductWeightGrams(product);
   if(grams===null)return {...match,score:0,status:"rejected",reason:"Açık ağırlık bilgisi yok"};
   if(grams<1000)return {...match,score:0,status:"rejected",reason:"Ürün miktarı 1 kg altında"};
@@ -556,8 +566,15 @@ function validateMarketProduceProduct(ingredient,product) {
 }
 function marketProductOffers(product) {
   const offers=Array.isArray(product?.productDepotInfoList)?product.productDepotInfoList:[];
-  return offers.map(offer=>({market:normalizeMarketName(offer.marketAdi),price:Number(offer.price),unitPrice:offer.unitPrice??offer.unitPriceValue??null,branch:offer.depotName||null,productId:String(product.id),productName:product.title,brand:product.brand||null,size:product.refinedVolumeOrWeight||product.refinedQuantityUnit||null,updatedAt:offer.indexTime||null}))
-    .filter(x=>x.market&&Number.isFinite(x.price)&&x.price>0);
+  const grams=marketProductWeightGrams(product);
+  const sizeText=String(product.refinedVolumeOrWeight||product.refinedQuantityUnit||"");
+  const countBased=MARKET_COUNT_PRODUCE.has(normalizeMarketText(product.title||"").split(" ")[0]) || /^(adet|demet|piece|pcs|bunch)/i.test(sizeText);
+  return offers.map(offer=>{
+    const price=Number(offer.price);
+    const apiUnit=Number(offer.unitPrice??offer.unitPriceValue);
+    const unitPrice=Number.isFinite(apiUnit)&&apiUnit>0?apiUnit:(grams&&grams>0?price*1000/grams:null);
+    return {market:normalizeMarketName(offer.marketAdi),price,unitPrice,unitLabel:countBased?"adet/demet":"kg",branch:offer.depotName||null,productId:String(product.id),productName:product.title,brand:product.brand||null,size:sizeText||null,updatedAt:offer.indexTime||null};
+  }).filter(x=>x.market&&Number.isFinite(x.price)&&x.price>0);
 }
 async function fetchMarketSearch(keyword) {
   const response=await fetch(MARKET_PRICE_API+"/api/v2/search",{method:"POST",headers:{"Accept":"application/json","Content-Type":"application/json"},body:JSON.stringify({keywords:keyword,pages:0,size:40,order:{name:"lowest_price",type:"asc"}}),signal:AbortSignal.timeout(15000),redirect:"error"});
