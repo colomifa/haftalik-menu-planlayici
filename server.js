@@ -477,10 +477,40 @@ function classifyMarketIngredient(name) {
   for (const [group,terms] of Object.entries(MARKET_INGREDIENT_GROUPS)) if(tokens.some(token=>terms.has(token))) return group;
   return "general";
 }
+function marketCategoryText(value) {
+  if (value == null) return [];
+  if (typeof value === "string" || typeof value === "number") return [String(value)];
+  if (Array.isArray(value)) return value.flatMap(marketCategoryText);
+  if (typeof value === "object") {
+    return ["name","title","label","categoryName","mainCategoryName","productCategoryName","path"]
+      .flatMap(key => value[key] == null ? [] : marketCategoryText(value[key]));
+  }
+  return [];
+}
+function marketProductCategory(product) {
+  const fields = [
+    product.category, product.categoryName, product.mainCategoryName,
+    product.productCategoryName, product.categoryPath, product.categories,
+    product.reyon, product.aisle, product.department
+  ];
+  return normalizeMarketText(fields.flatMap(marketCategoryText).join(" "));
+}
+function marketCategoryMatches(group, metadata) {
+  const hints = {
+    produce:["sebze","meyve","manav","produce","fruit","vegetable"],
+    dairy:["sut","sut urun","peynir","yogurt","dairy"],
+    poultry:["kasap","et","tavuk","kanatli","poultry","meat"],
+    meat:["kasap","et","meat","butcher"],
+    seafood:["balik","deniz urun","seafood","fish"],
+    grains:["bakliyat","tahil","makarna","grain","legume"],
+    pantry:["gida","temel gida","yag","oil","baharat"]
+  };
+  return (hints[group] || []).some(hint => metadata.includes(hint));
+}
 function validateMarketProduct(ingredient,product) {
   const wanted=normalizeMarketText(ingredient), title=normalizeMarketText([product.title,product.brand].filter(Boolean).join(" "));
   const tokens=title.split(" ").filter(Boolean), wantedTokens=wanted.split(" ").filter(Boolean), group=classifyMarketIngredient(ingredient);
-  const metadata=normalizeMarketText([product.category,product.categoryName,product.mainCategoryName,product.productCategoryName].filter(Boolean).join(" "));
+  const metadata=marketProductCategory(product);
   const aliases=MARKET_SYNONYMS[wanted]||MARKET_SYNONYMS[wantedTokens[0]]||[wanted];
   const exactPhrase=aliases.some(alias=>{const phrase=normalizeMarketText(alias);return phrase&&(" "+title+" ").includes(" "+phrase+" ");});
   const hasExactToken=wantedTokens.length>0&&wantedTokens.every(token=>tokens.includes(token));
@@ -489,13 +519,14 @@ function validateMarketProduct(ingredient,product) {
     const stemLike=wantedTokens.some(token=>tokens.some(t=>t.startsWith(token)&&t!==token));
     return {score:stemLike?45:0,status:"rejected",reason:rejected?"İşlenmiş ürün veya yanlış reyon":"Malzeme adı tam eşleşmiyor",group};
   }
-  let score=90;
-  if(wantedTokens.length>1)score+=5;
-  if(metadata) {
-    const hints={produce:["sebze","meyve","manav","produce","fruit","vegetable"],dairy:["sut","sut urun","peynir","yogurt","dairy"],poultry:["et","tavuk","poultry"],meat:["et","kasap","meat"],seafood:["balik","seafood"],grains:["bakliyat","tahil","makarna","grain"],pantry:["gida","temel gida","yag","oil"]};
-    if((hints[group]||[]).some(h=>metadata.includes(h)))score+=5;else score=75;
+  if(group!=="general" && !metadata) {
+    return {score:0,status:"rejected",reason:"Ürünün reyon/kategori bilgisi kaynakta yok",group};
   }
-  return {score:Math.min(100,score),status:score>=90?"accepted":"review",reason:score>=90?"Ürün adı ve reyon eşleşti":"Ürün adı eşleşti, reyon teyidi gerekli",group};
+  if(group!=="general" && !marketCategoryMatches(group,metadata)) {
+    return {score:0,status:"rejected",reason:"Ürün adı eşleşse de reyonu malzeme grubuyla uyuşmuyor",group};
+  }
+  const score=group==="general"?90:100;
+  return {score,status:"accepted",reason:group==="general"?"Ürün adı eşleşti":"Ürün adı ve reyon/kategori eşleşti",group};
 }
 const MARKET_PRODUCE_COMPOUND_REJECT = new Set([
   "cekirdegi","cekirdek","tohumu","tohum","yagi","yagli","unu","un","cayi","cay","suyu","sulu",
